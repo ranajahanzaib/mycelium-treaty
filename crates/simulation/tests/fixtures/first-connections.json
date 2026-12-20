@@ -1,0 +1,5 @@
+{
+  "seed": 42, "scenario": "First Connections", "tick": 100, "year": 1, "hash": "f9583087cf3ec07b",
+  "population": 1000, "health_per_mille": 846, "infected": 0, "components": 75, "connections": 1150,
+  "reserves": [105127, 80166, 27849, 48956], "produced": [130946, 39553, 23438, 45170], "consumed": [154501, 100192, 82060, 165117], "lost": [13130, 20851, 19740, 21311], "conservation_errors": [0, 0, 0, 0]
+}

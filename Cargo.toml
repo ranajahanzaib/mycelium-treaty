@@ -1,0 +1,13 @@
+[workspace]
+members = ["crates/simulation"]
+resolver = "3"
+
+[package]
+name = "mycelium-treaty"
+version = "0.1.0"
+edition = "2024"
+default-run = "mycelium-treaty"
+
+[dependencies]
+bevy = { version = "=0.20.1", default-features = false, features = ["2d", "ui", "std", "bevy_winit", "x11", "wayland", "multi_threaded", "default_font", "bevy_ui_widgets", "picking", "bevy_audio", "wav"] }
+mycelium-simulation = { path = "crates/simulation" }

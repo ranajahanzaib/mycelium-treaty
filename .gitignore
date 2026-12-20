@@ -85,3 +85,14 @@ __pycache__/
 htmlcov/
 
 PLAN.md
+
+# Rust build and local tooling
+/target/
+/.toolchain/
+/.cargo-local/
+/dist/
+/saves/
+*.tmp
+__pycache__/
+*.pyc
+.DS_Store
