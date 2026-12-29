@@ -175,6 +175,13 @@ pub struct Ledger {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Metrics {
+    pub tick: u64,
+    pub season: usize,
+    pub species_counts: [usize; 3],
+    pub exposed: usize,
+    pub recovering: usize,
+    pub inactive: usize,
+    pub blocked_connections: usize,
     pub population: usize,
     pub healthy: usize,
     pub infected: usize,
@@ -491,16 +498,23 @@ fn advance(world: &mut World) {
         }
     }
     for (i, o) in data.iter_mut().enumerate() {
+        // Fictional susceptibility varies with season and local water stress.
+        // Integer denominators keep the simulation reproducible across platforms.
+        let vulnerability = [100_u64, 125, 90, 75][season];
+        let water_factor = if o.stock[3] * 4 < capacity(o.kind)[3] {
+            125
+        } else {
+            100
+        };
+        let resistance = SPECIES[o.species as usize % SPECIES.len()].blight_resistance;
+        let interval = (32 * resistance * 10_000 / (1000 * vulnerability * water_factor)).max(1);
         match previous[i] {
             Blight::Healthy
                 if exposed[i]
                     && !o.quarantine
                     && Rng(o.id.wrapping_mul(0x9e3779b97f4a7c15) ^ s.tick)
                         .next_u64()
-                        .is_multiple_of(
-                            32 * SPECIES[o.species as usize % SPECIES.len()].blight_resistance
-                                / 1000,
-                        ) =>
+                        .is_multiple_of(interval) =>
             {
                 o.exposure = 1;
                 o.blight = Blight::Exposed;
@@ -620,6 +634,13 @@ fn measure(data: &[Organism], edges: &[Edge], moved: Stock) -> Metrics {
         i
     }
     for o in data {
+        m.species_counts[o.species as usize % SPECIES.len()] += 1;
+        match o.blight {
+            Blight::Exposed => m.exposed += 1,
+            Blight::Recovering => m.recovering += 1,
+            Blight::Inactive => m.inactive += 1,
+            _ => {}
+        }
         for n in 0..4 {
             m.reserves[n] += o.stock[n];
         }
@@ -641,7 +662,11 @@ fn measure(data: &[Organism], edges: &[Edge], moved: Stock) -> Metrics {
         let (Some(&a), Some(&b)) = (ids.get(&e.a), ids.get(&e.b)) else {
             continue;
         };
-        if !e.enabled || data[a].quarantine || data[b].quarantine {
+        if !e.enabled {
+            continue;
+        }
+        if data[a].quarantine || data[b].quarantine {
+            m.blocked_connections += 1;
             continue;
         }
         m.connections += 1;
@@ -852,6 +877,8 @@ impl Simulation {
         let mut s = self.world.resource_mut::<State>();
         let moved = s.metrics.moved;
         let mut metrics = measure(&data, &s.edges, moved);
+        metrics.tick = s.tick;
+        metrics.season = s.season();
         metrics.hash = hash_bytes(&encode(&data, &s));
         s.metrics = metrics;
         if s.tick.is_multiple_of(20) && s.history.back().is_none_or(|m| m.hash != s.metrics.hash) {

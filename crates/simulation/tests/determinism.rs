@@ -159,3 +159,22 @@ fn golden_first_connections() {
     }
     assert_eq!(s.state().metrics.hash, 0xf9583087cf3ec07b);
 }
+
+#[test]
+fn telemetry_accounts_for_states_and_quarantine() {
+    let mut s = sim();
+    s.queue(Action::Quarantine(27));
+    for _ in 0..60 {
+        s.step();
+    }
+    let m = &s.state().metrics;
+    assert_eq!(m.species_counts.iter().sum::<usize>(), m.population);
+    assert_eq!(
+        m.healthy + m.exposed + m.infected + m.recovering + m.inactive,
+        m.population
+    );
+    assert!(m.blocked_connections > 0);
+    assert_eq!(m.season, s.state().season());
+    assert_eq!(m.tick, s.state().tick);
+    assert!(s.state().history.iter().all(|sample| sample.tick % 20 == 0));
+}
