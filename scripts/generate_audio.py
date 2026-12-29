@@ -34,3 +34,9 @@ for season, base in zip(("spring", "summer", "autumn", "winter"), (73, 61, 49, 4
     write(season + ".wav", samples)
 write("intervention.wav", (.12 * math.sin(2*math.pi*540*i/RATE) *
       math.sin(math.pi*i/(RATE//3))**2 for i in range(RATE//3)))
+# Two soft, separated notes signal a rising blight burden.
+write("alert.wav", (
+    .09 * math.sin(2 * math.pi * (440 if i < RATE // 3 else 330) * i / RATE)
+    * math.sin(math.pi * (i % (RATE // 3)) / (RATE // 3)) ** 2
+    for i in range(2 * (RATE // 3))
+))
