@@ -4,6 +4,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 import tarfile
 import zipfile
 
@@ -43,6 +44,13 @@ else:
         (folder / "mycelium-treaty.desktop").write_text(
             "[Desktop Entry]\nType=Application\nName=Mycelium Treaty\n"
             "Exec=mycelium-treaty\nIcon=mycelium-treaty\nCategories=Game;StrategyGame;\n")
+subprocess.run(
+    [sys.executable, str(root / "scripts" / "third_party_notices.py"), str(folder / "THIRD_PARTY_NOTICES.txt")],
+    check=True,
+)
+if system == "Darwin":
+    shutil.copy2(folder / "THIRD_PARTY_NOTICES.txt", app / "Resources" / "THIRD_PARTY_NOTICES.txt")
+    shutil.copy2(root / "LICENSE", app / "Resources" / "LICENSE")
 shutil.copy2(root / "LICENSE", folder / "LICENSE")
 shutil.copy2(root / "docs" / "controls.md", folder / "CONTROLS.md")
 if system == "Windows":

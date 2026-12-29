@@ -2,6 +2,9 @@
 name = "mycelium-simulation"
 version = "0.1.0"
 edition = "2024"
+description = "Deterministic ecosystem simulation for Mycelium Treaty"
+license = "MIT"
+repository = "https://github.com/ranajahanzaib/mycelium-treaty"
 
 [dependencies]
 bevy_ecs = "=0.20.1"

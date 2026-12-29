@@ -6,6 +6,10 @@ resolver = "3"
 name = "mycelium-treaty"
 version = "0.1.0"
 edition = "2024"
+description = "An offline ecosystem strategy simulation"
+license = "MIT"
+repository = "https://github.com/ranajahanzaib/mycelium-treaty"
+readme = "README.md"
 default-run = "mycelium-treaty"
 
 [dependencies]
