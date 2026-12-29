@@ -59,9 +59,10 @@ representative at an online or offline event.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement at
-[INSERT CONTACT METHOD].
-All complaints will be reviewed and investigated promptly and fairly.
+reported to the community leaders responsible for enforcement. Open an issue
+requesting a private conversation with the project team, without including
+sensitive details. The team will arrange a private channel for the report.
+All complaints will be reviewed and investigated fairly.
 
 All community leaders are obligated to respect the privacy and security of the
 reporter of any incident.

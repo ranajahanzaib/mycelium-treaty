@@ -1,10 +1,48 @@
 # Mycelium Treaty
 
-An offline desktop strategy simulation of underground symbiosis. Guide connections between plant roots and fungal networks, manage nutrient shortages and quarantine blight across seasonal cycles.
+An offline desktop strategy simulation of underground symbiosis. Guide connections
+between plant roots and fungal networks, manage nutrient shortages and quarantine
+blight across seasonal cycles.
 
-![Observatory gameplay](docs/observatory.png)
+![The live Mycelium Treaty ecological observatory](docs/screenshots/overview.png)
 
-[Blight inspector](docs/blight-inspector.png)
+The observatory shows a 5,000-organism network, live nutrient reserves and
+intervention controls.
+
+## Project gallery
+
+The screenshots show the running desktop renderer with built-in scenarios paused
+at representative ticks.
+
+### Organism inspector
+
+Inspect an organism’s health, nutrient reserves, network links and interventions.
+
+![Silent Blight organism inspector](docs/screenshots/blight-inspector.png)
+
+### Map view browser
+
+Choose a network layer directly from the view browser.
+
+![Map layer browser](docs/screenshots/view-browser.png)
+
+### Carbon overlay
+
+Compare carbon reserves during Dry Season.
+
+![Carbon reserve overlay in Dry Season](docs/screenshots/carbon-overlay.png)
+
+### Ecosystem analytics
+
+Review blight prevalence over time.
+
+![Blight prevalence analytics](docs/screenshots/analytics.png)
+
+### Scenario chooser
+
+Preview scenario objectives before starting a new simulation.
+
+![Scenario chooser with Silent Blight selected](docs/screenshots/scenario-chooser.png)
 
 ## Getting started
 
@@ -18,14 +56,31 @@ On Linux install the development packages for ALSA, X11, Wayland and xkbcommon. 
 
 See [controls](docs/controls.md) for interaction details. Press H for telemetry and D for diagnostics. Sound is optional and starts muted.
 
+## Playing
+
+Select an organism to inspect its condition and reserves. Use Quarantine or
+Reopen to isolate or restore the surrounding region. Support transfers available
+soil reserves. The overlay control cycles nutrient, health, network and blight
+views. See the [controls reference](docs/controls.md) for keyboard shortcuts,
+network editing, saves and replay.
+
 ## Headless simulation
 
+The CLI runs the same simulation without a window. This example runs Silent
+Blight for 120 ticks and exports a report, CSV and save.
+
 ```sh
-cargo run --release --locked --bin mycelium-headless -- --seed 42 --scenario 0 --population 5000 --ticks 1000 --json report.json --csv report.csv --save world.myt
+cargo run --release --locked --bin mycelium-headless -- \
+  --seed 42 --scenario 3 --population 1000 --season-length 40 --ticks 120 \
+  --json report.json --csv report.csv --save world.myt
 cargo run --release --locked --bin mycelium-headless -- --replay world.myt --ticks 0
 ```
 
-Scenario indices follow the library order First Connections, The Thaw, Dry Season, Silent Blight, Fractured Forest, Deep Roots and Sandbox. `--season-length` controls ticks per season. The command reports elapsed time and mean tick duration. The desktop uses a 20 Hz fixed timestep with 1×, 2× and 5× playback.
+The [example report](docs/examples/silent-blight-report.json) was produced by
+that command. Replaying the saved run returned the same report and state hash.
+Use `--help` for available options. Scenario indices follow First Connections,
+The Thaw, Dry Season, Silent Blight, Fractured Forest, Deep Roots and Sandbox.
+The desktop uses a 20 Hz fixed timestep with 1×, 2× and 5× playback.
 
 ## Architecture
 
@@ -64,7 +119,7 @@ cargo test --locked --workspace
 cargo build --locked --release
 ```
 
-Tests cover RNG fixtures, conservation, replay, save continuation, quarantine, network changes, seasonal transitions and a 10,000-tick run. The checked-in fixture is in `crates/simulation/tests/fixtures`. To update a golden fixture after an intentional model change, review the changed behavior, generate the new hash with the headless command and update the associated test with the reason for the change.
+Tests cover RNG fixtures, conservation, replay, save continuation, quarantine, network changes, seasonal transitions and a 10,000-tick run. The deterministic fixture is in `crates/simulation/tests/fixtures`.
 
 ### Performance
 
@@ -72,7 +127,8 @@ See the [measured benchmarks](docs/benchmarks.md). Use the headless command in r
 
 ### Distribution
 
-Run `python3 scripts/package.py` on each target OS after installing the native toolchain. It builds a release, stages assets and creates a platform archive under `dist`. macOS receives an application bundle. Builds are unsigned and may require platform signing for public distribution.
+Run `python3 scripts/package.py` on each target OS after installing the native toolchain. It builds a release, stages assets and creates a platform archive under `dist`. macOS receives an application bundle. Archives include project and dependency
+license notices. Builds are unsigned and may require platform signing for public distribution.
 
 The [butler installation guide](https://itch.io/docs/butler/installing.html) and [upload guide](https://itch.io/docs/butler/pushing.html) describe itch.io publishing. The included publish script requires explicit authorization through `MYCELIUM_PUBLISH_AUTHORIZED=yes` and an authenticated butler installation. No upload is performed automatically.
 
@@ -85,3 +141,20 @@ The interface provides keyboard focus, visible selection, scalable UI, high-cont
 Scenario configurations can be shared with the headless tool. Export with
 `--export-config scenario.txt` and import with `--config scenario.txt`.
 Explicit command-line values override the imported configuration.
+
+## Contributing
+
+See [contribution guidelines](CONTRIBUTING.md), the
+[Code of Conduct](CODE_OF_CONDUCT.md) and the [security policy](.github/SECURITY.md).
+
+## License & Custom Work
+
+[![Hire me](https://img.shields.io/badge/Open%20to%20work-work%40withrana.com-brightgreen)](mailto:work@withrana.com) [![LinkedIn](https://img.shields.io/badge/LinkedIn-workwithrana-0A66C2?style=flat&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/workwithrana)
+[![Upwork](https://img.shields.io/badge/Upwork-Hire%20Me-14A800?style=flat&logo=upwork&logoColor=white)](https://www.upwork.com/freelancers/~01bbcf6edb91a8df5f)
+[![Contra](https://img.shields.io/badge/Contra-Hire%20Me-000000?style=flat)](https://contra.com/ranajahanzaib/)
+
+**License:** MIT, see [LICENSE](LICENSE). Free for personal, academic, and commercial use.
+
+**Author:** Rana Jahanzaib
+
+**Need this built for your stack?** Email me what you’re working on: work@withrana.com

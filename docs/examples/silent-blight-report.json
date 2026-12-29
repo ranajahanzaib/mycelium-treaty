@@ -1,0 +1,17 @@
+{
+  "seed": 42,
+  "scenario": "Silent Blight",
+  "tick": 120,
+  "year": 1,
+  "hash": "285e2531b0a4649a",
+  "population": 1000,
+  "health_per_mille": 778,
+  "infected": 368,
+  "components": 1,
+  "connections": 1305,
+  "reserves": [101755, 72853, 24157, 12710],
+  "produced": [154729, 60348, 41520, 29164],
+  "consumed": [177681, 121012, 97437, 180837],
+  "lost": [17105, 28139, 26137, 25831],
+  "conservation_errors": [0, 0, 0, 0]
+}

@@ -35,3 +35,12 @@ Seed → generation → ECS organisms + graph
                     ↓
            desktop presentation
 ```
+
+## Telemetry and susceptibility
+
+The simulation samples metrics every 20 ticks into a bounded history. Samples
+include season, species counts, blight stages and quarantine-blocked edges.
+The dashboard uses these samples for its charts and seasonal water averages.
+Blight transmission uses deterministic integer thresholds modified by season,
+species resistance and local water reserves. These values are fictional game
+parameters.
