@@ -20,6 +20,35 @@ fn run() -> Result<(), String> {
         );
         return Ok(());
     }
+    let options = [
+        "--seed",
+        "--ticks",
+        "--population",
+        "--season-length",
+        "--scenario",
+        "--json",
+        "--csv",
+        "--save",
+        "--replay",
+        "--config",
+        "--export-config",
+    ];
+    let mut seen = std::collections::BTreeSet::new();
+    let (pairs, remainder) = args.as_chunks::<2>();
+    for pair in pairs {
+        if !options.contains(&pair[0].as_str()) {
+            return Err(format!("Unknown option {} (see --help)", pair[0]));
+        }
+        if !seen.insert(pair[0].as_str()) {
+            return Err(format!("Duplicate option {}", pair[0]));
+        }
+        if pair[1].starts_with("--") {
+            return Err(format!("Missing value for {}", pair[0]));
+        }
+    }
+    if let Some(option) = remainder.first() {
+        return Err(format!("Missing value for {option}"));
+    }
     let mut config = std::collections::BTreeMap::<String, String>::new();
     if let Some(path) = value("--config") {
         let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -61,7 +90,6 @@ fn run() -> Result<(), String> {
         );
         fs::write(path, text).map_err(|e| e.to_string())?;
     }
-    let start = Instant::now();
     let mut sim = if let Some(path) = value("--replay") {
         let saved = Simulation::load(&fs::read(path).map_err(|e| e.to_string())?)?;
         let replay = saved.replay();
@@ -72,6 +100,7 @@ fn run() -> Result<(), String> {
     } else {
         Simulation::new(seed, scenario, pop, length)
     };
+    let start = Instant::now();
     for _ in 0..ticks {
         sim.step();
     }
@@ -86,10 +115,14 @@ fn run() -> Result<(), String> {
         fs::write(path, sim.save()).map_err(|e| e.to_string())?;
     }
     println!("{}", sim.report_json());
-    eprintln!(
-        "Elapsed {:?}; {:.3} ms/tick",
-        elapsed,
-        elapsed.as_secs_f64() * 1000. / ticks.max(1) as f64
-    );
+    if ticks > 0 {
+        eprintln!(
+            "Elapsed {:?}; {:.3} ms/tick",
+            elapsed,
+            elapsed.as_secs_f64() * 1000. / ticks as f64
+        );
+    } else {
+        eprintln!("No simulation ticks requested.");
+    }
     Ok(())
 }
