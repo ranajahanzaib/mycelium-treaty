@@ -6,13 +6,16 @@ use bevy::{picking::hover::Hovered, ui::Pressed, ui_widgets::Button};
 use mycelium_simulation::{Action, Blight, Kind, NAMES, Organism, SEASONS, Scenario, Simulation};
 use std::time::Duration;
 
-const BG: Color = Color::srgb(0.025, 0.045, 0.045);
-const PANEL: Color = Color::srgb(0.045, 0.075, 0.075);
-const INK: Color = Color::srgb(0.83, 0.89, 0.86);
-const MUTED: Color = Color::srgb(0.52, 0.66, 0.63);
-const TEAL: Color = Color::srgb(0.23, 0.83, 0.75);
-const AMBER: Color = Color::srgb(0.98, 0.66, 0.32);
-const VIOLET: Color = Color::srgb(0.74, 0.52, 0.87);
+mod interface;
+const BG: Color = Color::srgb(0.025, 0.045, 0.075);
+const PANEL: Color = Color::srgb(0.055, 0.085, 0.13);
+const SURFACE: Color = Color::srgb(0.085, 0.13, 0.19);
+const BORDER: Color = Color::srgb(0.15, 0.22, 0.30);
+const INK: Color = Color::srgb(0.89, 0.93, 0.97);
+const MUTED: Color = Color::srgb(0.57, 0.67, 0.76);
+const TEAL: Color = Color::srgb(0.25, 0.86, 0.76);
+const AMBER: Color = Color::srgb(1.0, 0.70, 0.35);
+const VIOLET: Color = Color::srgb(0.78, 0.61, 1.0);
 const SEASON_TICK: Duration = Duration::from_millis(50);
 
 #[derive(Resource)]
@@ -28,6 +31,7 @@ struct Session {
     zoom: f32,
     pan: Vec2,
     motion: bool,
+    particle_stride: usize,
     autosave: bool,
     slot: u8,
     auto_interval: u64,
@@ -39,7 +43,12 @@ struct Session {
     tick_ms: f64,
     fps: f64,
     analytics: bool,
-    link_from: Option<u64>,
+    settings: bool,
+    views: bool,
+    scenario_menu: bool,
+    scenario_preview: usize,
+    analytics_page: usize,
+    link_from: Option<(u64, bool)>,
     replay_source: Option<Vec<u8>>,
 }
 const OVERLAYS: [&str; 12] = [
@@ -60,16 +69,32 @@ const OVERLAYS: [&str; 12] = [
 enum Field {
     Header,
     Overview,
-    Resources,
     Inspector,
     Activity,
     Footer,
     Mode,
     Scenarios,
-    History,
     Legend,
     Diagnostics,
     Analytics,
+    Clock,
+    RunState,
+    PauseLabel,
+    SpeedLabel,
+    MotionLabel,
+    SoundLabel,
+    AutosaveLabel,
+    SlotLabel,
+    ParticleLabel,
+    IntervalLabel,
+    ViewCount,
+    Health,
+    InspectorHealth,
+    InspectorStatus,
+    InspectorNetwork,
+    InspectorTransfer,
+    ScenarioPreview,
+    LinkHint,
 }
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum Control {
@@ -93,8 +118,16 @@ enum Control {
     Rewind,
     Forward,
     Analytics,
+    AnalyticsNext,
+    Particles,
+    Settings,
+    Views,
+    StartScenario,
+    Center,
+    ClearSelection,
+    ResetView,
 }
-const CONTROL_ORDER: [Control; 20] = [
+const CONTROL_ORDER: [Control; 28] = [
     Control::Overlay,
     Control::Scenario,
     Control::Quarantine,
@@ -115,6 +148,14 @@ const CONTROL_ORDER: [Control; 20] = [
     Control::Rewind,
     Control::Forward,
     Control::Analytics,
+    Control::AnalyticsNext,
+    Control::Particles,
+    Control::Settings,
+    Control::Views,
+    Control::StartScenario,
+    Control::Center,
+    Control::ClearSelection,
+    Control::ResetView,
 ];
 #[derive(Component)]
 struct MapCamera;
@@ -150,6 +191,21 @@ fn main() {
         .ok()
         .and_then(|v| v.parse::<u64>().ok());
     let capture_analytics = std::env::var_os("MYCELIUM_CAPTURE_ANALYTICS").is_some();
+    let capture_overlay = std::env::var("MYCELIUM_CAPTURE_OVERLAY")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&v| v < OVERLAYS.len())
+        .unwrap_or(0);
+    let capture_panel = if std::env::var_os("MYCELIUM_CAPTURE").is_some() {
+        std::env::var("MYCELIUM_CAPTURE_PANEL").unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let capture_page = std::env::var("MYCELIUM_CAPTURE_PAGE")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&v| v < 4)
+        .unwrap_or(0);
     App::new()
         .insert_resource(ClearColor(BG))
         .init_resource::<RenderSnapshot>()
@@ -160,12 +216,13 @@ fn main() {
             speed: 1,
             elapsed: Duration::ZERO,
             selected: capture_selected,
-            overlay: 0,
+            overlay: capture_overlay,
             scenario: capture_scenario,
             notice: "Select an organism in the viewport".into(),
             zoom: 1.,
             pan: Vec2::ZERO,
             motion: true,
+            particle_stride: 20,
             autosave: false,
             slot: 1,
             auto_interval: 1200,
@@ -177,6 +234,11 @@ fn main() {
             tick_ms: 0.,
             fps: 0.,
             analytics: capture_analytics,
+            settings: capture_panel == "settings",
+            views: capture_panel == "views",
+            scenario_menu: capture_panel == "scenarios",
+            scenario_preview: capture_scenario,
+            analytics_page: capture_page,
             link_from: None,
             replay_source: None,
         })
@@ -190,6 +252,11 @@ fn main() {
                     primary_window: Some(Window {
                         title: "Mycelium Treaty | Ecological Observatory".into(),
                         resolution: (1440, 900).into(),
+                        resize_constraints: bevy::window::WindowResizeConstraints {
+                            min_width: 900.,
+                            min_height: 600.,
+                            ..default()
+                        },
                         ..default()
                     }),
                     ..default()
@@ -203,6 +270,10 @@ fn main() {
                 focus_style,
                 apply_fonts,
                 analytics_visibility,
+                interface::update_visibility,
+                interface::scroll_panels,
+                interface::update_meters,
+                update_analytics_bars,
                 update_timeline,
                 update_history_bars,
                 advance_sim,
@@ -234,23 +305,6 @@ fn label(
     if let Some(f) = field {
         e.insert(f);
     }
-}
-fn button(parent: &mut ChildSpawnerCommands, text: &str, control: Control) {
-    parent
-        .spawn((
-            Button,
-            Hovered::default(),
-            control,
-            Node {
-                width: percent(100),
-                height: px(34),
-                padding: UiRect::horizontal(px(10)),
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(Color::srgb(0.075, 0.13, 0.125)),
-        ))
-        .with_children(|p| label(p, text, 16., INK, None));
 }
 #[derive(Component)]
 struct NetworkMesh;
@@ -284,244 +338,31 @@ fn setup(
     } else {
         commands.spawn((Camera2d, MapCamera));
     }
-    commands.spawn((
-        Text::new("ROOTS  /  FUNGI  /  BLIGHT"),
-        TextFont {
-            font_size: FontSize::Px(16.),
-            ..default()
-        },
-        TextColor(MUTED),
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(100),
-            left: px(240),
-            ..default()
-        },
-        Field::Legend,
-    ));
-    commands.spawn((
-        Text::new(""),
-        TextFont {
-            font_size: FontSize::Px(16.),
-            ..default()
-        },
-        TextColor(INK),
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: px(82),
-            left: px(240),
-            ..default()
-        },
-        Field::Diagnostics,
-    ));
-    commands
-        .spawn((
-            Timeline,
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(220),
-                right: px(252),
-                bottom: px(68),
-                height: px(5),
-                ..default()
-            },
-            BackgroundColor(Color::srgb(0.08, 0.17, 0.15)),
-        ))
-        .with_children(|p| {
-            p.spawn((
-                TimelineFill,
-                Node {
-                    width: percent(0),
-                    height: percent(100),
-                    ..default()
-                },
-                BackgroundColor(TEAL),
-            ));
-            for i in 0..8 {
-                p.spawn((
-                    TimelineMarker(i),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        width: px(3),
-                        height: percent(100),
-                        ..default()
-                    },
-                    BackgroundColor(AMBER),
-                ));
-            }
-        });
-    commands
-        .spawn((
-            AnalyticsPanel,
-            Node {
-                position_type: PositionType::Absolute,
-                left: percent(22),
-                right: percent(22),
-                top: percent(18),
-                bottom: percent(15),
-                padding: UiRect::all(px(24)),
-                flex_direction: FlexDirection::Column,
-                row_gap: px(12),
-                display: Display::None,
-                ..default()
-            },
-            BackgroundColor(PANEL),
-            ZIndex(10),
-        ))
-        .with_children(|p| {
-            label(p, "ECOSYSTEM ANALYTICS", 22., TEAL, None);
-            label(p, "", 16., INK, Some(Field::Analytics));
-            label(p, "Press H to close", 16., MUTED, None);
-        });
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(0),
-                left: px(0),
-                right: px(0),
-                height: px(82),
-                padding: UiRect::axes(px(24), px(12)),
-                ..default()
-            },
-            BackgroundColor(PANEL),
-        ))
-        .with_children(|p| {
-            label(p, "MYCELIUM TREATY", 24., TEAL, Some(Field::Header));
-            p.spawn((
-                Button,
-                Hovered::default(),
-                Control::Analytics,
-                Node {
-                    padding: UiRect::axes(px(12), px(8)),
-                    ..default()
-                },
-                BackgroundColor(PANEL),
-            ))
-            .with_children(|p| label(p, "Analytics", 16., INK, None));
-        });
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(82),
-                left: px(0),
-                bottom: px(68),
-                width: px(220),
-                padding: UiRect::all(px(16)),
-                flex_direction: FlexDirection::Column,
-                row_gap: px(5),
-                ..default()
-            },
-            BackgroundColor(PANEL),
-        ))
-        .with_children(|p| {
-            label(p, "OBSERVATORY", 16., TEAL, None);
-            label(p, "", 16., INK, Some(Field::Overview));
-            label(p, "VIEW OVERLAY", 16., MUTED, None);
-            label(p, "", 18., TEAL, Some(Field::Mode));
-            button(p, "Cycle overlay", Control::Overlay);
-            label(p, "NUTRIENT RESERVES", 16., MUTED, None);
-            label(p, "", 16., INK, Some(Field::Resources));
-            label(p, "SCENARIO", 16., MUTED, None);
-            label(p, "", 16., INK, Some(Field::Scenarios));
-            button(p, "Next scenario", Control::Scenario);
-            button(p, "Cycle save slot", Control::Slot);
-            button(p, "Auto interval", Control::Interval);
-            button(p, "Rewind 100 ticks", Control::Rewind);
-            button(p, "Replay 100 ticks", Control::Forward);
-            label(p, "HEALTH HISTORY", 16., MUTED, None);
-            label(p, "", 16., TEAL, Some(Field::History));
-            p.spawn(Node {
-                width: percent(100),
-                height: px(36),
-                align_items: AlignItems::End,
-                column_gap: px(2),
-                ..default()
-            })
-            .with_children(|p| {
-                for i in 0..16 {
-                    p.spawn((
-                        HistoryBar(i),
-                        Node {
-                            width: px(8),
-                            height: percent(0),
-                            ..default()
-                        },
-                        BackgroundColor(TEAL),
-                    ));
-                }
-            });
-        });
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(82),
-                right: px(0),
-                bottom: px(68),
-                width: px(252),
-                padding: UiRect::all(px(16)),
-                flex_direction: FlexDirection::Column,
-                row_gap: px(8),
-                ..default()
-            },
-            BackgroundColor(PANEL),
-        ))
-        .with_children(|p| {
-            label(p, "INSPECTOR", 16., TEAL, None);
-            label(p, "", 16., INK, Some(Field::Inspector));
-            button(p, "Quarantine", Control::Quarantine);
-            button(p, "Reopen region", Control::Reopen);
-            button(p, "Support reserves", Control::Support);
-            button(p, "Connect selection", Control::Connect);
-            button(p, "Disconnect selection", Control::Disconnect);
-            label(p, "RECENT ACTIVITY", 16., MUTED, None);
-            label(p, "", 16., INK, Some(Field::Activity));
-        });
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                bottom: px(0),
-                left: px(0),
-                right: px(0),
-                height: px(68),
-                padding: UiRect::all(px(12)),
-                align_items: AlignItems::Center,
-                column_gap: px(10),
-                ..default()
-            },
-            BackgroundColor(PANEL),
-        ))
-        .with_children(|p| {
-            for (text, c) in [
-                ("Pause / play", Control::Pause),
-                ("Step", Control::Step),
-                ("Speed", Control::Speed),
-                ("Save", Control::Save),
-                ("Load", Control::Load),
-                ("Motion", Control::Motion),
-                ("Autosave", Control::Autosave),
-                ("Sound", Control::Sound),
-            ] {
-                p.spawn((
-                    Button,
-                    Hovered::default(),
-                    c,
-                    Node {
-                        padding: UiRect::axes(px(12), px(8)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.075, 0.13, 0.125)),
-                ))
-                .with_children(|p| label(p, text, 16., INK, None));
-            }
-            label(p, "", 16., MUTED, Some(Field::Footer));
-        });
+    interface::setup_ui(&mut commands);
 }
 fn perform(s: &mut Session, c: Control) {
     match c {
+        Control::ResetView => {
+            s.pan = Vec2::ZERO;
+            s.zoom = 1.;
+            s.notice = "Map view reset".into();
+        }
+        Control::Center => {
+            if let Some(id) = s.selected {
+                let data = s.sim.organisms();
+                let width = (data.len() as f32).sqrt().ceil();
+                if let Some(o) = data.iter().find(|o| o.id == id) {
+                    s.pan = map_point(o, width);
+                    s.zoom = 0.75;
+                    s.notice = "Centered on selected organism".into();
+                }
+            }
+        }
+        Control::ClearSelection => {
+            s.selected = None;
+            s.link_from = None;
+            s.notice = "Selection cleared".into();
+        }
         Control::Pause => s.paused = !s.paused,
         Control::Step => {
             s.paused = true;
@@ -536,8 +377,41 @@ fn perform(s: &mut Session, c: Control) {
         }
         Control::Overlay => s.overlay = (s.overlay + 1) % OVERLAYS.len(),
         Control::Motion => s.motion = !s.motion,
+        Control::Particles => {
+            s.particle_stride = match s.particle_stride {
+                20 => 5,
+                5 => 80,
+                _ => 20,
+            };
+            s.notice = format!(
+                "Particle intensity {}",
+                match s.particle_stride {
+                    5 => "high",
+                    80 => "low",
+                    _ => "medium",
+                }
+            );
+        }
         Control::Analytics => {
             s.analytics = !s.analytics;
+            s.settings = false;
+            s.views = false;
+            s.scenario_menu = false;
+        }
+        Control::Settings => {
+            s.settings = !s.settings;
+            s.analytics = false;
+            s.views = false;
+            s.scenario_menu = false;
+        }
+        Control::Views => {
+            s.views = !s.views;
+            s.settings = false;
+            s.analytics = false;
+            s.scenario_menu = false;
+        }
+        Control::AnalyticsNext => {
+            s.analytics_page = (s.analytics_page + 1) % 4;
         }
         Control::Rewind => {
             let target = s.sim.state().tick.saturating_sub(100);
@@ -584,7 +458,15 @@ fn perform(s: &mut Session, c: Control) {
             s.notice = format!("Autosave {}", if s.autosave { "on" } else { "off" });
         }
         Control::Scenario => {
-            s.scenario = (s.scenario + 1) % Scenario::ALL.len();
+            s.scenario_menu = !s.scenario_menu;
+            s.scenario_preview = s.scenario;
+            s.settings = false;
+            s.analytics = false;
+            s.views = false;
+        }
+        Control::StartScenario => {
+            s.scenario = s.scenario_preview;
+            s.scenario_menu = false;
             let pop = if Scenario::ALL[s.scenario] == Scenario::DeepRoots {
                 10000
             } else {
@@ -637,20 +519,28 @@ fn perform(s: &mut Session, c: Control) {
                     Control::Reopen => Some(Action::Reopen(id)),
                     Control::Support => Some(Action::Support(id)),
                     Control::Connect | Control::Disconnect => {
-                        if let Some(first) = s.link_from.take() {
-                            if first == id {
+                        let disconnect = matches!(c, Control::Disconnect);
+                        if let Some((first, mode)) = s.link_from {
+                            if mode != disconnect {
+                                s.link_from = Some((id, disconnect));
+                                s.notice =
+                                    "First endpoint changed. Select the second organism.".into();
+                                None
+                            } else if first == id {
                                 s.notice = "Select a different organism".into();
                                 None
                             } else {
-                                Some(if matches!(c, Control::Connect) {
-                                    Action::Connect(first, id)
-                                } else {
+                                s.link_from = None;
+                                Some(if disconnect {
                                     Action::Disconnect(first, id)
+                                } else {
+                                    Action::Connect(first, id)
                                 })
                             }
                         } else {
-                            s.link_from = Some(id);
-                            s.notice="Select the second organism, then press the same connection control".into();
+                            s.link_from = Some((id, disconnect));
+                            s.notice =
+                                "Select the second organism, then use the same action.".into();
                             None
                         }
                     }
@@ -668,12 +558,63 @@ fn perform(s: &mut Session, c: Control) {
         }
     }
 }
+fn control_available(s: &Session, control: Control) -> bool {
+    if s.scenario_menu {
+        return matches!(control, Control::Scenario | Control::StartScenario);
+    }
+    if s.views {
+        return control == Control::Views;
+    }
+    if s.analytics {
+        return matches!(control, Control::Analytics | Control::AnalyticsNext);
+    }
+    if s.settings
+        && !matches!(
+            control,
+            Control::Settings
+                | Control::Motion
+                | Control::Particles
+                | Control::Sound
+                | Control::Autosave
+                | Control::Slot
+                | Control::Interval
+                | Control::Rewind
+                | Control::Forward
+        )
+    {
+        return false;
+    }
+    match control {
+        Control::AnalyticsNext => s.analytics,
+        Control::StartScenario => s.scenario_menu,
+        Control::Motion
+        | Control::Particles
+        | Control::Sound
+        | Control::Autosave
+        | Control::Slot
+        | Control::Interval
+        | Control::Rewind
+        | Control::Forward => s.settings,
+        Control::Center
+        | Control::ClearSelection
+        | Control::Quarantine
+        | Control::Reopen
+        | Control::Support
+        | Control::Connect
+        | Control::Disconnect => {
+            s.selected.is_some() && !s.analytics && !s.settings && !s.views && !s.scenario_menu
+        }
+        _ => true,
+    }
+}
 #[allow(clippy::too_many_arguments)]
 fn controls(
     mut s: ResMut<Session>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     buttons: Query<&Control, Added<Pressed>>,
+    hovered_buttons: Query<&Hovered, With<Button>>,
+    choices: Query<&interface::Choice, Added<Pressed>>,
     windows: Query<&Window>,
     camera: Query<(&Camera, &GlobalTransform), With<MapCamera>>,
     mut cam: Query<&mut Transform, With<MapCamera>>,
@@ -687,22 +628,57 @@ fn controls(
     for c in &buttons {
         perform(&mut s, *c)
     }
+    for choice in &choices {
+        match *choice {
+            interface::Choice::Overlay(index) => {
+                s.overlay = index;
+                s.views = false;
+                s.notice = format!("View: {}", OVERLAYS[index]);
+            }
+            interface::Choice::Scenario(index) => s.scenario_preview = index,
+        }
+    }
+    if keys.just_pressed(KeyCode::Escape) {
+        if s.settings || s.views || s.scenario_menu || s.analytics {
+            s.settings = false;
+            s.views = false;
+            s.scenario_menu = false;
+            s.analytics = false;
+        } else {
+            s.selected = None;
+        }
+        s.focus = None;
+    }
     if keys.just_pressed(KeyCode::Equal) {
         scale.0 = (scale.0 + 0.1).min(1.5);
     }
     if keys.just_pressed(KeyCode::Minus) {
         scale.0 = (scale.0 - 0.1).max(0.8);
     }
+    if let Ok(window) = windows.single() {
+        let max_scale = ((window.width() - 320.) / (interface::LEFT + interface::RIGHT))
+            .min((window.height() - 240.) / (interface::TOP + interface::BOTTOM))
+            .clamp(0.8, 1.5);
+        scale.0 = scale.0.min(max_scale);
+    }
     if keys.just_pressed(KeyCode::Tab) {
-        s.focus = Some(s.focus.map_or(0, |i| (i + 1) % 20));
+        let mut index = s.focus.unwrap_or(CONTROL_ORDER.len() - 1);
+        for _ in 0..CONTROL_ORDER.len() {
+            index = (index + 1) % CONTROL_ORDER.len();
+            if control_available(&s, CONTROL_ORDER[index]) {
+                s.focus = Some(index);
+                break;
+            }
+        }
     }
     if keys.just_pressed(KeyCode::Enter)
         && let Some(i) = s.focus
+        && control_available(&s, CONTROL_ORDER[i])
     {
         perform(&mut s, CONTROL_ORDER[i]);
     }
     if keys.just_pressed(bindings.0[5]) {
-        s.analytics = !s.analytics;
+        perform(&mut s, Control::Analytics);
     }
     if keys.just_pressed(bindings.0[6]) {
         s.diagnostics = !s.diagnostics;
@@ -722,6 +698,28 @@ fn controls(
     if keys.just_pressed(bindings.0[4]) {
         perform(&mut s, Control::Load)
     }
+    if keys.just_pressed(KeyCode::Home) {
+        perform(&mut s, Control::Center);
+    }
+    if s.views || s.scenario_menu {
+        let direction = if keys.just_pressed(KeyCode::ArrowUp) {
+            -1
+        } else if keys.just_pressed(KeyCode::ArrowDown) {
+            1
+        } else {
+            0
+        };
+        if direction != 0 {
+            if s.views {
+                s.overlay =
+                    (s.overlay as i32 + direction).rem_euclid(OVERLAYS.len() as i32) as usize;
+            } else {
+                s.scenario_preview = (s.scenario_preview as i32 + direction)
+                    .rem_euclid(Scenario::ALL.len() as i32)
+                    as usize;
+            }
+        }
+    }
     let mut d = Vec2::ZERO;
     if keys.pressed(KeyCode::ArrowLeft) {
         d.x -= 1.
@@ -736,17 +734,31 @@ fn controls(
         d.y -= 1.
     }
     let zoom = s.zoom;
-    s.pan += d * 5. * zoom;
+    if !s.views && !s.scenario_menu && !s.settings && !s.analytics {
+        s.pan += d * 5. * zoom;
+    }
+    let over_map = windows
+        .single()
+        .ok()
+        .and_then(|w| {
+            w.cursor_position()
+                .map(|p| interface::viewport(w, scale.0).contains(p))
+        })
+        .unwrap_or(false);
     for w in wheel.read() {
-        s.zoom = (s.zoom * (1. - w.y * 0.12)).clamp(0.25, 4.);
+        if over_map && !s.views && !s.settings && !s.scenario_menu && !s.analytics {
+            s.zoom = (s.zoom * (1. - w.y * 0.12)).clamp(0.25, 4.);
+        }
     }
     if mouse.just_pressed(MouseButton::Left)
+        && !hovered_buttons.iter().any(|hover| hover.0)
         && let (Ok(w), Ok((c, t))) = (windows.single(), camera.single())
         && let Some(pos) = w.cursor_position()
-        && pos.x > 220.
-        && pos.x < w.width() - 252.
-        && pos.y > 82.
-        && pos.y < w.height() - 68.
+        && interface::viewport(w, scale.0).contains(pos)
+        && !s.analytics
+        && !s.settings
+        && !s.views
+        && !s.scenario_menu
         && let Ok(point) = c.viewport_to_world_2d(t, pos)
     {
         let data = s.sim.organisms();
@@ -756,17 +768,36 @@ fn controls(
                 .distance_squared(point)
                 .total_cmp(&map_point(b, width).distance_squared(point))
         });
+        let viewport = interface::viewport(w, scale.0);
+        let fit = (960. / viewport.width().max(120.))
+            .max(700. / viewport.height().max(120.))
+            .max(1.);
         if let Some(o) = nearest
-            && map_point(o, width).distance(point) < 18. * s.zoom
+            && map_point(o, width).distance(point) < 18. * s.zoom * fit
         {
             s.selected = Some(o.id);
             s.notice = "Organism selected".into();
+        } else {
+            s.selected = None;
+            s.notice = "Selection cleared".into();
         }
     }
     if let Ok(mut t) = cam.single_mut() {
-        t.translation.x = s.pan.x;
-        t.translation.y = s.pan.y;
-        t.scale = Vec3::splat(s.zoom);
+        let (fit, offset) = windows.single().map_or((1., Vec2::ZERO), |w| {
+            let viewport = interface::viewport(w, scale.0);
+            let fit = (960. / viewport.width().max(120.))
+                .max(700. / viewport.height().max(120.))
+                .max(1.);
+            let center = viewport.center();
+            (
+                fit,
+                Vec2::new(center.x - w.width() / 2., w.height() / 2. - center.y),
+            )
+        });
+        let camera_scale = s.zoom * fit;
+        t.translation.x = s.pan.x - offset.x * camera_scale;
+        t.translation.y = s.pan.y - offset.y * camera_scale;
+        t.scale = Vec3::splat(camera_scale);
     }
 }
 fn advance_sim(mut s: ResMut<Session>, time: Res<Time>) {
@@ -1018,7 +1049,14 @@ fn draw_map(
         // Sample actual accepted transfers for animated flow indicators.
         let data = &snapshot.data;
         let width = (data.len() as f32).sqrt().ceil();
-        for &(a, b, _, _) in s.sim.state().flows.iter().step_by(20).take(256) {
+        for &(a, b, _, _) in s
+            .sim
+            .state()
+            .flows
+            .iter()
+            .step_by(s.particle_stride)
+            .take(256)
+        {
             if let (Some(a), Some(b)) = (data.get((a - 1) as usize), data.get((b - 1) as usize)) {
                 let t = (time.elapsed_secs() * 0.5 + (a.id % 13) as f32 / 13.).fract();
                 let p = map_point(a, width).lerp(map_point(b, width), t);
@@ -1037,26 +1075,94 @@ fn update_fields(
     let m = &state.metrics;
     for (f, mut t) in &mut fields {
         let text = match f {
-            Field::Header => format!(
-                "MYCELIUM TREATY     /     ECOLOGICAL OBSERVATORY     /     {} · Year {}",
+            Field::Header => "Mycelium Treaty".into(),
+            Field::Clock => format!(
+                "{}  /  Year {}  /  Day {}",
                 SEASONS[state.season()],
-                state.year()
+                state.year(),
+                state.day()
             ),
-            Field::Overview => format!(
-                "Health  {:.1}%\nOrganisms  {}\nInfected  {}\nComponents  {}",
-                m.health as f64 / 10.,
-                m.population,
-                m.infected,
-                m.components
+            Field::RunState => if s.paused { "Paused" } else { "Live" }.into(),
+            Field::PauseLabel => if s.paused { "Play" } else { "Pause" }.into(),
+            Field::SpeedLabel => format!("{}× speed", s.speed),
+            Field::MotionLabel => format!("Motion  {}", if s.motion { "on" } else { "off" }),
+            Field::SoundLabel => format!("Sound  {}", if s.sound { "on" } else { "off" }),
+            Field::AutosaveLabel => format!("Autosave  {}", if s.autosave { "on" } else { "off" }),
+            Field::SlotLabel => format!("Save slot  {}", s.slot),
+            Field::ParticleLabel => format!(
+                "Particles  {}",
+                match s.particle_stride {
+                    5 => "high",
+                    80 => "low",
+                    _ => "medium",
+                }
             ),
-            Field::Resources => NAMES
+            Field::IntervalLabel => format!("Interval  {} ticks", s.auto_interval),
+            Field::ViewCount => format!("{} / {} views", s.overlay + 1, OVERLAYS.len()),
+            Field::LinkHint => s.link_from.map_or_else(
+                || "Select an action for this organism.".into(),
+                |(id, disconnect)| {
+                    format!(
+                        "{} from #{id}. Select another node and repeat the action.",
+                        if disconnect { "Disconnect" } else { "Connect" }
+                    )
+                },
+            ),
+            Field::ScenarioPreview => format!(
+                "{}\n{}",
+                Scenario::ALL[s.scenario_preview].name(),
+                Scenario::ALL[s.scenario_preview].objective()
+            ),
+            Field::InspectorHealth => data
                 .iter()
-                .enumerate()
-                .map(|(i, n)| format!("{n}  {:.1}k", m.reserves[i] as f64 / 1000.))
-                .collect::<Vec<_>>()
-                .join("\n"),
+                .find(|o| Some(o.id) == s.selected)
+                .map_or_else(String::new, |o| format!("{:.1}%", o.health as f64 / 10.)),
+            Field::InspectorStatus => {
+                data.iter()
+                    .find(|o| Some(o.id) == s.selected)
+                    .map_or_else(String::new, |o| {
+                        format!(
+                            "Blight  {:?}  ·  Quarantine  {}",
+                            o.blight,
+                            if o.quarantine { "on" } else { "off" }
+                        )
+                    })
+            }
+            Field::InspectorNetwork => {
+                data.iter()
+                    .find(|o| Some(o.id) == s.selected)
+                    .map_or_else(String::new, |o| {
+                        format!(
+                            "{} connections · Age {} · {}",
+                            state
+                                .edges
+                                .iter()
+                                .filter(|e| e.a == o.id || e.b == o.id)
+                                .count(),
+                            o.age,
+                            SEASONS[state.season()]
+                        )
+                    })
+            }
+            Field::InspectorTransfer => s
+                .selected
+                .and_then(|id| {
+                    state
+                        .flows
+                        .iter()
+                        .rev()
+                        .find(|(a, b, _, _)| *a == id || *b == id)
+                })
+                .map_or_else(
+                    || "No transfer this tick".into(),
+                    |(a, b, n, amount)| format!("#{a} → #{b} · {} {amount}", NAMES[*n]),
+                ),
+            Field::Health => format!("{:.1}%", m.health as f64 / 10.),
+            Field::Overview => format!(
+                "Organisms  {}\nInfected  {}\nComponents  {}",
+                m.population, m.infected, m.components
+            ),
             Field::Mode => OVERLAYS[s.overlay].into(),
-            Field::History => format!("Latest {:.1}%", m.health as f64 / 10.),
             Field::Analytics => {
                 let chars = b" .:-=+*#%@";
                 let spark = |values: Vec<i64>, max: i64| {
@@ -1066,31 +1172,126 @@ fn update_fields(
                         .collect::<String>()
                 };
                 let history: Vec<_> = state.history.iter().rev().take(32).rev().collect();
+                let page = s.analytics_page;
+                let trend = |f: fn(&mycelium_simulation::Metrics) -> i64, max: i64| {
+                    spark(history.iter().map(|v| f(v)).collect(), max)
+                };
                 let mut text = format!(
-                    "Population {}   |   Connected components {}\nHealth {:.1}%   |   Infected {}   |   Quarantined {}\n",
-                    m.population,
-                    m.components,
-                    m.health as f64 / 10.,
-                    m.infected,
-                    m.quarantined
+                    "Chart {}/4  ·  {}\n",
+                    page + 1,
+                    [
+                        "Population and network",
+                        "Nutrients",
+                        "Blight and quarantine",
+                        "Diversity and recovery"
+                    ][page]
                 );
-                text.push_str(&format!(
-                    "Health trend   {}\n",
-                    spark(history.iter().map(|v| v.health).collect(), 1000)
-                ));
-                for (i, name) in NAMES.iter().enumerate() {
-                    let max = state.ledger.initial[i].max(m.reserves[i]);
-                    text.push_str(&format!(
-                        "{name}  {}  {}\n",
-                        m.reserves[i],
-                        spark(history.iter().map(|v| v.reserves[i]).collect(), max)
-                    ));
-                    text.push_str(&format!(
-                        "    Produced {}  |  Consumed {}  |  Lost {}\n",
-                        state.ledger.produced[i], state.ledger.consumed[i], state.ledger.lost[i]
-                    ));
+                match page {
+                    0 => {
+                        text.push_str(&format!(
+                            "Population {}  {}\n",
+                            m.population,
+                            trend(|v| v.population as i64, m.population as i64)
+                        ));
+                        text.push_str(&format!(
+                            "Health {:.1}%  {}\n",
+                            m.health as f64 / 10.,
+                            trend(|v| v.health, 1000)
+                        ));
+                        text.push_str(&format!(
+                            "Components {}  {}\n",
+                            m.components,
+                            trend(|v| v.components as i64, m.population as i64)
+                        ));
+                        text.push_str(&format!(
+                            "Connections {}\nHealthy {} · Affected {}\n",
+                            m.connections,
+                            m.healthy,
+                            m.exposed + m.infected + m.recovering + m.inactive
+                        ));
+                    }
+                    1 => {
+                        for (i, name) in NAMES.iter().enumerate() {
+                            let max = history
+                                .iter()
+                                .map(|v| v.reserves[i])
+                                .max()
+                                .unwrap_or(1)
+                                .max(m.reserves[i]);
+                            text.push_str(&format!(
+                                "{name} {}  {}\n    Produced {} · Consumed {}\n",
+                                m.reserves[i],
+                                spark(history.iter().map(|v| v.reserves[i]).collect(), max),
+                                state.ledger.produced[i],
+                                state.ledger.consumed[i]
+                            ));
+                        }
+                        text.push_str(&format!(
+                            "Season {} · Year {}\n",
+                            SEASONS[state.season()],
+                            state.year()
+                        ));
+                        let mut totals = [0_i64; 4];
+                        let mut counts = [0_i64; 4];
+                        for sample in &state.history {
+                            totals[sample.season] += sample.reserves[3];
+                            counts[sample.season] += 1;
+                        }
+                        text.push_str("Mean water by season\n");
+                        for i in 0..4 {
+                            if counts[i] > 0 {
+                                text.push_str(&format!(
+                                    "{} {}  ",
+                                    SEASONS[i],
+                                    totals[i] / counts[i]
+                                ));
+                            }
+                        }
+                        text.push('\n');
+                    }
+                    2 => {
+                        text.push_str(&format!(
+                            "Infected {}  {}\n",
+                            m.infected,
+                            trend(|v| v.infected as i64, m.population as i64)
+                        ));
+                        text.push_str(&format!(
+                            "Exposed {} · Recovering {}\nInactive {}\n",
+                            m.exposed, m.recovering, m.inactive
+                        ));
+                        text.push_str(&format!(
+                            "Quarantined {}  {}\nBlocked connections {}\n",
+                            m.quarantined,
+                            trend(|v| v.quarantined as i64, m.population as i64),
+                            m.blocked_connections
+                        ));
+                    }
+                    _ => {
+                        for (i, species) in mycelium_simulation::SPECIES.iter().enumerate() {
+                            let count = m.species_counts[i];
+                            let bar = (count * 20).checked_div(m.population).unwrap_or(0);
+                            text.push_str(&format!(
+                                "{}  {}  {}\n",
+                                species.name,
+                                count,
+                                "█".repeat(bar)
+                            ));
+                        }
+                        text.push_str(&format!(
+                            "Recovering {} · Health {:.1}%\n{}\n",
+                            m.recovering,
+                            m.health as f64 / 10.,
+                            trend(|v| v.health, 1000)
+                        ));
+                    }
                 }
-                text.push_str(&format!("Quarantine: {} blocked organisms", m.quarantined));
+                text.push_str(match page {
+                    0 => "Bars: health",
+                    1 => "Bars: carbon reserves",
+                    2 => "Bars: infected organisms",
+                    _ => "Bars: recovering organisms",
+                });
+                text.push_str(" · 20 ticks per sample\nSpring teal · Summer amber · Autumn violet · Winter gray");
                 text
             }
             Field::Diagnostics => {
@@ -1149,56 +1350,41 @@ fn update_fields(
                 )
             }
             Field::Inspector => {
-                if let Some(o) = data.iter().find(|o| Some(o.id) == s.selected) {
-                    format!(
-                        "#{}  {:?}\n{} · Colony {}\nHealth {:.1}%\nBlight {:?}\nQuarantine {}\nConnections {} · Age {}\n{}\nSeason: {}\nRecent transfers: {}",
-                        o.id,
-                        o.kind,
-                        mycelium_simulation::SPECIES
-                            [o.species as usize % mycelium_simulation::SPECIES.len()]
-                        .name,
-                        o.colony,
-                        o.health as f64 / 10.,
-                        o.blight,
-                        if o.quarantine { "ON" } else { "OFF" },
-                        state
-                            .edges
-                            .iter()
-                            .filter(|e| e.a == o.id || e.b == o.id)
-                            .count(),
-                        o.age,
-                        NAMES
-                            .iter()
-                            .enumerate()
-                            .map(|(i, n)| format!("{n} {}", o.stock[i]))
-                            .collect::<Vec<_>>()
-                            .join("\n"),
-                        SEASONS[state.season()],
-                        state
-                            .flows
-                            .iter()
-                            .filter(|(a, b, _, _)| *a == o.id || *b == o.id)
-                            .count()
-                    )
+                data.iter()
+                    .find(|o| Some(o.id) == s.selected)
+                    .map_or_else(String::new, |o| {
+                        format!(
+                            "#{}  ·  {:?}\n{} · Colony {}",
+                            o.id,
+                            o.kind,
+                            mycelium_simulation::SPECIES
+                                [o.species as usize % mycelium_simulation::SPECIES.len()]
+                            .name,
+                            o.colony
+                        )
+                    })
+            }
+            Field::Activity => {
+                let events = state
+                    .events
+                    .iter()
+                    .rev()
+                    .take(3)
+                    .map(|e| format!("· {}", e.message))
+                    .collect::<Vec<_>>();
+                if events.is_empty() {
+                    "No recent events.".into()
                 } else {
-                    "Click a node to inspect its reserves and condition.".into()
+                    events.join("\n")
                 }
             }
-            Field::Activity => state
-                .events
-                .iter()
-                .rev()
-                .take(3)
-                .map(|e| format!("· {}", e.message))
-                .collect::<Vec<_>>()
-                .join("\n"),
-            Field::Footer => format!(
-                "Day {}  ·  {}×  ·  {}  |  {}",
-                state.day(),
-                s.speed,
-                if s.paused { "Paused" } else { "Running" },
-                s.notice
-            ),
+            Field::Footer => {
+                if s.notice.is_empty() {
+                    "Select an organism to inspect its network.".to_owned()
+                } else {
+                    s.notice.clone()
+                }
+            }
         };
         if t.0 != text {
             t.0 = text;
@@ -1215,7 +1401,11 @@ fn capture(
     target: Option<Res<CaptureTarget>>,
     session: Res<Session>,
 ) {
-    if !*done && time.elapsed_secs() > 3. {
+    let waiting_for_tick = std::env::var("MYCELIUM_CAPTURE_TICK")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .is_some_and(|tick| session.sim.state().tick < tick || !session.paused);
+    if !*done && time.elapsed_secs() > 3. && !waiting_for_tick {
         if let Ok(path) = std::env::var("MYCELIUM_CAPTURE") {
             eprintln!(
                 "Capture tick={} zoom={} pan={:?}",
@@ -1250,7 +1440,17 @@ fn update_audio(
     time: Res<Time>,
     mut existing: Query<(Entity, &mut Ambience, Option<&mut AudioSink>)>,
     mut previous: Local<Option<(bool, usize)>>,
+    mut previous_alert: Local<bool>,
 ) {
+    let metrics = &s.sim.state().metrics;
+    let alert = metrics.infected.saturating_mul(20) >= metrics.population.max(1);
+    if alert && !*previous_alert && s.sound {
+        commands.spawn((
+            AudioPlayer::new(assets.load("audio/alert.wav")),
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.35)),
+        ));
+    }
+    *previous_alert = alert;
     let season = s.sim.state().season();
     let key = (s.sound && !s.paused, season);
     if *previous != Some(key) {
@@ -1300,19 +1500,43 @@ fn update_audio(
     }
 }
 
-fn focus_style(s: Res<Session>, mut buttons: Query<(&Control, &Hovered, &mut BackgroundColor)>) {
-    for (c, hover, mut background) in &mut buttons {
+fn focus_style(
+    s: Res<Session>,
+    mut buttons: Query<(
+        &Control,
+        &Hovered,
+        Option<&interface::PrimaryAction>,
+        &mut BackgroundColor,
+    )>,
+    mut choices: Query<(&Hovered, &interface::Choice, &mut BackgroundColor), Without<Control>>,
+) {
+    for (c, hover, primary, mut background) in &mut buttons {
         let focused = s.focus.is_some_and(|i| CONTROL_ORDER[i] == *c);
         let color = if focused {
-            Color::srgb(0.14, 0.38, 0.34)
+            Color::srgb(0.12, 0.32, 0.32)
         } else if hover.0 {
-            Color::srgb(0.11, 0.23, 0.21)
+            Color::srgb(0.13, 0.23, 0.30)
+        } else if primary.is_some() {
+            Color::srgb(0.10, 0.29, 0.28)
         } else {
-            Color::srgb(0.075, 0.13, 0.125)
+            SURFACE
         };
         if background.0 != color {
             background.0 = color;
         }
+    }
+    for (hover, choice, mut background) in &mut choices {
+        let selected = match *choice {
+            interface::Choice::Overlay(index) => index == s.overlay,
+            interface::Choice::Scenario(index) => index == s.scenario_preview,
+        };
+        background.0 = if selected {
+            Color::srgb(0.10, 0.29, 0.28)
+        } else if hover.0 {
+            Color::srgb(0.13, 0.23, 0.30)
+        } else {
+            SURFACE
+        };
     }
 }
 
@@ -1459,6 +1683,7 @@ mod tests {
             zoom: 1.,
             pan: Vec2::ZERO,
             motion: true,
+            particle_stride: 20,
             autosave: false,
             slot: 1,
             auto_interval: 1200,
@@ -1470,9 +1695,61 @@ mod tests {
             tick_ms: 0.,
             fps: 0.,
             analytics: false,
+            settings: false,
+            views: false,
+            scenario_menu: false,
+            scenario_preview: 0,
+            analytics_page: 0,
             link_from: None,
             replay_source: None,
         }
+    }
+
+    #[test]
+    fn navigation_and_selection_controls_follow_context() {
+        let mut s = session();
+        assert!(!control_available(&s, Control::Quarantine));
+        perform(&mut s, Control::Scenario);
+        assert!(control_available(&s, Control::StartScenario));
+        assert!(!control_available(&s, Control::Save));
+        perform(&mut s, Control::Scenario);
+        assert!(!s.scenario_menu);
+        perform(&mut s, Control::Views);
+        assert!(s.views);
+        perform(&mut s, Control::Settings);
+        assert!(s.settings && !s.views);
+        perform(&mut s, Control::Settings);
+        s.selected = Some(10);
+        perform(&mut s, Control::Center);
+        assert_eq!(s.zoom, 0.75);
+        perform(&mut s, Control::ResetView);
+        assert_eq!(s.zoom, 1.);
+        perform(&mut s, Control::ClearSelection);
+        assert!(s.selected.is_none());
+    }
+
+    #[test]
+    fn analytics_particles_and_replay_controls() {
+        let mut s = session();
+        perform(&mut s, Control::Analytics);
+        assert!(s.analytics);
+        for page in [1, 2, 3, 0] {
+            perform(&mut s, Control::AnalyticsNext);
+            assert_eq!(s.analytics_page, page);
+        }
+        for stride in [5, 80, 20] {
+            perform(&mut s, Control::Particles);
+            assert_eq!(s.particle_stride, stride);
+        }
+        for _ in 0..120 {
+            s.sim.step();
+        }
+        let hash = s.sim.state().metrics.hash;
+        perform(&mut s, Control::Rewind);
+        assert_eq!(s.sim.state().tick, 20);
+        perform(&mut s, Control::Forward);
+        assert_eq!(s.sim.state().tick, 120);
+        assert_eq!(s.sim.state().metrics.hash, hash);
     }
 
     #[test]
@@ -1530,6 +1807,10 @@ mod tests {
         s.sim.step();
         assert!(!s.sim.state().edges.iter().any(|e| e.a == 10 && e.b == 39));
         perform(&mut s, Control::Scenario);
+        assert!(s.scenario_menu);
+        assert_eq!(s.sim.state().scenario, Scenario::FirstConnections);
+        s.scenario_preview = 1;
+        perform(&mut s, Control::StartScenario);
         assert_eq!(s.sim.state().scenario, Scenario::Thaw);
     }
 }
@@ -1557,6 +1838,39 @@ fn update_timeline(
             node.left = percent((event.tick % year) as f32 / year as f32 * 100.);
         } else {
             node.display = Display::None;
+        }
+    }
+}
+
+#[derive(Component)]
+struct AnalyticsBar(usize);
+
+fn update_analytics_bars(
+    s: Res<Session>,
+    mut bars: Query<(&AnalyticsBar, &mut Node, &mut BackgroundColor)>,
+) {
+    if !s.analytics {
+        return;
+    }
+    let state = s.sim.state();
+    let history: Vec<_> = state.history.iter().rev().take(32).rev().collect();
+    let value = |m: &mycelium_simulation::Metrics| match s.analytics_page {
+        0 => m.health,
+        1 => m.reserves[0],
+        2 => m.infected as i64,
+        _ => m.recovering as i64,
+    };
+    let max = history.iter().map(|m| value(m)).max().unwrap_or(1).max(1);
+    for (bar, mut node, mut color) in &mut bars {
+        let sample = bar
+            .0
+            .checked_sub(32 - history.len())
+            .and_then(|i| history.get(i));
+        if let Some(m) = sample {
+            node.height = percent((value(m) as f32 / max as f32 * 100.).clamp(1., 100.));
+            color.0 = [TEAL, AMBER, VIOLET, MUTED][m.season];
+        } else {
+            node.height = percent(0);
         }
     }
 }
